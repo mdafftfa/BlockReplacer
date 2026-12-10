@@ -1,0 +1,15 @@
+name: BlockReplacer
+main: org.mdafftfa.BlockReplacer
+version: 1.0.0
+api: ["3.0.0"]
+author: mdafftfa
+
+commands:
+  replaceblock:
+    description: Replace a specified block across all registered chunks in a world
+    usage: /replaceblock <world_name> <old_block_id> <new_block_id>
+    permission: replaceblock.command
+
+permissions:
+  replaceblock.command:
+    default: op
