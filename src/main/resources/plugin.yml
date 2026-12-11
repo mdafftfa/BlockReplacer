@@ -6,8 +6,8 @@ author: mdafftfa
 
 commands:
   replaceblock:
-    description: Replace a specified block across all registered chunks in a world
-    usage: /replaceblock <world_name> <old_block_id> <new_block_id>
+    description: Replace specified blocks across all registered chunks in a world
+    usage: /replaceblock <world_name> <old_block_ids> <new_block_ids>
     permission: replaceblock.command
 
 permissions:

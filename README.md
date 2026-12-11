@@ -11,11 +11,13 @@ A lightweight **PowerNukkitX 3.x** plugin for Minecraft: Bedrock Edition that sc
 
 ## Command & Permission
 
-- **Command:** `/replaceblock <world_name> <old_block_id> <new_block_id>`
+- **Command:** `/replaceblock <world_name> <old_block_ids> <new_block_ids>`
 - **Example:**
   ```text
-  /replaceblock lobby minecraft:gray_wool minecraft:gray_concrete
+  /replaceblock lobby minecraft:gray_wool,minecraft:white_wool minecraft:gray_concrete,minecraft:white_concrete
   ```
+- Multiple IDs are comma-separated. Each old block is replaced by a randomly selected new block.
+- Matching block properties are preserved; door halves use the same randomly selected door type.
 - **Permission:** `replaceblock.command` (default: `op`)
 
 ## JVM Startup Recommendations

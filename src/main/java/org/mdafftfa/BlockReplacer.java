@@ -3,9 +3,13 @@ package org.mdafftfa;
 import org.iq80.leveldb.DB;
 import org.iq80.leveldb.DBIterator;
 import org.powernukkitx.block.Block;
+import org.powernukkitx.block.BlockDoor;
+import org.powernukkitx.block.BlockProperties;
 import org.powernukkitx.block.BlockState;
 import org.powernukkitx.command.Command;
 import org.powernukkitx.command.CommandSender;
+import org.powernukkitx.block.property.CommonBlockProperties;
+import org.powernukkitx.block.property.type.BlockPropertyType;
 import org.powernukkitx.level.Level;
 import org.powernukkitx.level.format.IChunk;
 import org.powernukkitx.level.format.leveldb.LevelDBProvider;
@@ -15,10 +19,14 @@ import org.powernukkitx.scheduler.TaskHandler;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class BlockReplacer extends PluginBase {
 
@@ -36,14 +44,14 @@ public class BlockReplacer extends PluginBase {
         }
 
         if (args.length < 3) {
-            sender.sendMessage("§eUsage: /replaceblock <world_name> <old_block_id> <new_block_id>");
-            sender.sendMessage("§7Example: /replaceblock carrdale minecraft:gray_wool minecraft:gray_concrete");
+            sender.sendMessage("§eUsage: /replaceblock <world_name> <old_block_ids> <new_block_ids>");
+            sender.sendMessage("§7Example: /replaceblock carrdale minecraft:gray_wool,minecraft:white_wool minecraft:gray_concrete,minecraft:white_concrete");
             return true;
         }
 
         String worldName = args[0];
-        String oldBlockId = args[1];
-        String newBlockId = args[2];
+        String oldBlockIds = args[1];
+        String newBlockIds = args[2];
 
         Level level = getServer().getLevelByName(worldName);
         if (level == null) {
@@ -51,18 +59,22 @@ public class BlockReplacer extends PluginBase {
             return true;
         }
 
-        Block oldBlock = Block.get(oldBlockId);
-        Block newBlock = Block.get(newBlockId);
+        List<BlockState> oldStates = parseBlockStates(oldBlockIds);
+        List<BlockState> newStates = parseBlockStates(newBlockIds);
 
-        if (oldBlock == null || newBlock == null) {
-            sender.sendMessage("§cInvalid block ID! Use a valid identifier such as minecraft:gray_wool.");
+        if (oldStates.isEmpty() || newStates.isEmpty()) {
+            sender.sendMessage("§cInvalid block ID list! Use comma-separated identifiers such as minecraft:gray_wool,minecraft:white_wool.");
             return true;
         }
 
-        BlockState oldState = oldBlock.getBlockState();
-        BlockState newState = newBlock.getBlockState();
+        Set<String> oldIdentifiers = new HashSet<>();
+        for (BlockState oldState : oldStates) {
+            oldIdentifiers.add(oldState.getIdentifier());
+        }
 
-        sender.sendMessage("§aScanning registered chunks in world '" + worldName + "'...");
+        sender.sendMessage("§aScanning registered chunks in world '" + worldName
+                + "' (§e" + oldStates.size() + " §aold blocks, §e"
+                + newStates.size() + " §anew blocks)...");
 
         Queue<long[]> chunkQueue = collectRegisteredChunks(level);
         if (chunkQueue.isEmpty()) {
@@ -102,12 +114,29 @@ public class BlockReplacer extends PluginBase {
                 int minY = level.getMinHeight();
                 int maxY = level.getMaxHeight();
                 boolean modified = false;
+                Map<Long, BlockState> doorReplacements = new HashMap<>();
 
                 for (int x = 0; x < 16; x++) {
                     for (int z = 0; z < 16; z++) {
                         for (int y = minY; y < maxY; y++) {
-                            if (chunk.getBlockState(x, y, z).getIdentifier().equals(oldState.getIdentifier())) {
-                                chunk.setBlockState(x, y, z, newState);
+                            BlockState currentState = chunk.getBlockState(x, y, z);
+                            if (oldIdentifiers.contains(currentState.getIdentifier())) {
+                                boolean isDoor = currentState.toBlock() instanceof BlockDoor;
+                                boolean isUpperDoorHalf = isDoor
+                                        && currentState.getPropertyValue(CommonBlockProperties.UPPER_BLOCK_BIT);
+                                long lowerHalfKey = chunkBlockKey(x, isUpperDoorHalf ? y - 1 : y, z);
+                                BlockState replacement = isUpperDoorHalf
+                                        ? doorReplacements.remove(lowerHalfKey)
+                                        : null;
+                                if (replacement == null) {
+                                    replacement = newStates.get(
+                                            ThreadLocalRandom.current().nextInt(newStates.size()));
+                                    if (isDoor && !isUpperDoorHalf) {
+                                        doorReplacements.put(lowerHalfKey, replacement);
+                                    }
+                                }
+                                chunk.setBlockState(x, y, z, copyMatchingProperties(
+                                        currentState, replacement));
                                 replacedBlocks[0]++;
                                 modified = true;
                             }
@@ -139,6 +168,44 @@ public class BlockReplacer extends PluginBase {
         }, 1);
 
         return true;
+    }
+
+    private List<BlockState> parseBlockStates(String blockIds) {
+        List<BlockState> states = new ArrayList<>();
+        for (String blockId : blockIds.split(",")) {
+            String trimmedId = blockId.trim();
+            if (trimmedId.isEmpty()) {
+                continue;
+            }
+
+            if (!trimmedId.contains(":")) {
+                trimmedId = "minecraft:" + trimmedId;
+            }
+
+            Block block = Block.get(trimmedId);
+            if (block != null) {
+                BlockState state = block.getBlockState();
+                if (!states.contains(state)) {
+                    states.add(state);
+                }
+            }
+        }
+        return states;
+    }
+
+    private long chunkBlockKey(int x, int y, int z) {
+        return ((long) y << 8) | ((long) x << 4) | z;
+    }
+
+    private BlockState copyMatchingProperties(BlockState source, BlockState target) {
+        BlockProperties targetProperties = target.toBlock().getProperties();
+        BlockState result = target;
+        for (BlockPropertyType.BlockPropertyValue<?, ?, ?> propertyValue : source.getBlockPropertyValues()) {
+            if (targetProperties.getPropertyTypeSet().contains(propertyValue.getPropertyType())) {
+                result = result.setPropertyValue(targetProperties, propertyValue);
+            }
+        }
+        return result;
     }
 
     private void unloadChunkSafely(Level level, int chunkX, int chunkZ) {
